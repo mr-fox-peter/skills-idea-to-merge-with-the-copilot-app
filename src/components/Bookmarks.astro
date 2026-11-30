@@ -1,70 +1,251 @@
----
-// Bookmarks component (scaffold).
-//
-// The markup below renders during the static build. The dynamic behavior —
-// adding a bookmark, generating a short slug, and persisting to the browser —
-// must run ONLY in the client-side <script> boundary at the bottom of this
-// file. Astro runs that script in the browser, never during the build, so
-// browser-only APIs are safe there.
-//
-// You will implement the behavior in Step 3.
----
-<form id="add-bookmark">
-  <div class="field">
-    <label for="url">Link to save</label>
-    <input
-      id="url"
-      name="url"
-      type="text"
-      inputmode="url"
-      autocomplete="off"
-      spellcheck="false"
-      placeholder="https://example.com"
-      required
-    />
+<section class="bookmark-panel" aria-labelledby="bookmark-heading">
+  <div class="bookmark-intro">
+    <p class="bookmark-eyebrow">Mona's link library</p>
+    <h2 id="bookmark-heading">Keep the good corners of the web close.</h2>
+    <p class="bookmark-description">Save a link and give it a little mona-sized shortcut.</p>
   </div>
-  <button type="submit">Add bookmark</button>
-</form>
 
-<p class="hint">Paste a URL and select <strong>Add bookmark</strong> to generate its short <code>mona-</code> slug.</p>
+  <form id="add-bookmark">
+    <div class="bookmark-field">
+      <label for="url">Link to save</label>
+      <input
+        id="url"
+        name="url"
+        type="text"
+        inputmode="url"
+        autocomplete="url"
+        spellcheck="false"
+        placeholder="example.com"
+        required
+      />
+    </div>
+    <button type="submit">Add bookmark</button>
+  </form>
 
-<p id="empty-state" class="empty">No bookmarks yet — add your first link above.</p>
+  <p class="bookmark-hint">Add a web address with or without <code>https://</code>.</p>
+  <p id="bookmark-status" class="bookmark-status" role="status" aria-live="polite"></p>
 
-<div id="list-header" hidden>
-  <h2 class="list-title">Saved bookmarks</h2>
-  <button id="clear-all" type="button" class="clear">Clear all</button>
-</div>
+  <p id="empty-state" class="bookmark-empty">No bookmarks yet. Your next favorite is one link away.</p>
 
-<ul id="bookmark-list" aria-label="Saved bookmarks" aria-live="polite">
-  <!-- Bookmarks render here in the browser. -->
-</ul>
+  <div id="list-header" class="bookmark-list-header" hidden>
+    <h3 class="bookmark-list-title">Saved bookmarks</h3>
+    <button id="clear-all" type="button" class="bookmark-clear">Clear all</button>
+  </div>
+
+  <ul id="bookmark-list" class="bookmark-list" aria-label="Saved bookmarks" aria-live="polite"></ul>
+</section>
 
 <script>
-  // CLIENT-SIDE BOUNDARY — runs in the browser only.
-  //
-  // TODO (Step 3): implement the bookmarks feature here.
-  //   1. On form submit, call event.preventDefault() FIRST so the page
-  //      never reloads, then read and validate the original URL.
-  //   2. Generate a short slug with a "mona-" prefix (for example, base62
-  //      of a counter or hash → "mona-7fk2").
-  //   3. Save the original URL and its slug, then persist them in the browser.
-  //   4. Render each saved bookmark into #bookmark-list as a row (li.bookmark) with:
-  //        - the original URL as a link (.url) that opens in a new tab,
-  //        - its short slug shown as a badge (.slug), and
-  //        - a "Copy" button (.copy) that copies the slug.
-  //   5. Toggle empty vs. saved state: hide #empty-state and show #list-header
-  //      (the "Saved bookmarks" heading + "Clear all" button) once at least one
-  //      bookmark exists; reverse it when the list is empty.
-  //   6. Wire the #clear-all button to remove every saved bookmark (clear the
-  //      list, clear browser storage) after a quick confirm.
-  //   7. On page load, read the saved bookmarks from storage and render
-  //      them so the list persists across reloads.
-  //
-  // Because this code lives in a client <script>, browser storage APIs are
-  // safe to use here without breaking the static build.
+  import { formatBookmark, generateSlug, loadBookmarks, normalizeUrl } from '../lib/bookmarks.js';
+
+  const STORAGE_KEY = 'mona-bookmarks';
   const form = document.getElementById('add-bookmark');
-  form?.addEventListener('submit', (event) => {
-    event.preventDefault(); // keep this — stops the page from reloading
-    // Implement in Step 3.
-  });
+  const urlInput = document.getElementById('url');
+  const bookmarkList = document.getElementById('bookmark-list');
+  const emptyState = document.getElementById('empty-state');
+  const listHeader = document.getElementById('list-header');
+  const clearAllButton = document.getElementById('clear-all');
+  const status = document.getElementById('bookmark-status');
+
+  if (
+    form instanceof HTMLFormElement &&
+    urlInput instanceof HTMLInputElement &&
+    bookmarkList instanceof HTMLUListElement &&
+    emptyState instanceof HTMLParagraphElement &&
+    listHeader instanceof HTMLDivElement &&
+    clearAllButton instanceof HTMLButtonElement &&
+    status instanceof HTMLParagraphElement
+  ) {
+    let bookmarks = [];
+
+    function showStatus(message) {
+      status.textContent = message;
+    }
+
+    function readBookmarks() {
+      try {
+        return loadBookmarks(window.localStorage.getItem(STORAGE_KEY));
+      } catch {
+        showStatus('Browser storage is unavailable. Bookmarks will only last for this visit.');
+        return [];
+      }
+    }
+
+    function persistBookmarks() {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(bookmarks));
+        return true;
+      } catch {
+        showStatus('Could not save to browser storage. Your bookmark is still visible for this visit.');
+        return false;
+      }
+    }
+
+    function renderBookmarks() {
+      const hasBookmarks = bookmarks.length > 0;
+      emptyState.hidden = hasBookmarks;
+      listHeader.hidden = !hasBookmarks;
+      bookmarkList.replaceChildren();
+
+      for (const bookmark of bookmarks) {
+        const row = document.createElement('li');
+        row.className = 'bookmark-row';
+
+        const link = document.createElement('a');
+        link.className = 'bookmark-url';
+        link.href = bookmark.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = bookmark.url;
+
+        const separator = document.createElement('span');
+        separator.className = 'bookmark-separator';
+        separator.textContent = ' :: ';
+
+        const slug = document.createElement('code');
+        slug.className = 'bookmark-slug';
+        slug.textContent = bookmark.slug;
+
+        const copyButton = document.createElement('button');
+        copyButton.type = 'button';
+        copyButton.className = 'bookmark-copy';
+        copyButton.dataset.copySlug = bookmark.slug;
+        copyButton.textContent = 'Copy';
+        copyButton.setAttribute('aria-label', `Copy ${bookmark.slug}`);
+
+        row.append(link, separator, slug, copyButton);
+        row.setAttribute('aria-label', formatBookmark(bookmark));
+        bookmarkList.append(row);
+      }
+    }
+
+    bookmarks = readBookmarks();
+    renderBookmarks();
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+
+      try {
+        const url = normalizeUrl(urlInput.value);
+        let slug = generateSlug();
+        while (bookmarks.some((bookmark) => bookmark.slug === slug)) {
+          slug = generateSlug();
+        }
+
+        bookmarks.push({ url, slug });
+        const saved = persistBookmarks();
+        renderBookmarks();
+        if (saved) {
+          showStatus(`Saved ${formatBookmark({ url, slug })}`);
+          form.reset();
+        }
+      } catch (error) {
+        showStatus(error instanceof Error ? error.message : 'That web address could not be saved.');
+      }
+    });
+
+    clearAllButton.addEventListener('click', () => {
+      if (!window.confirm('Clear all saved bookmarks from this browser?')) return;
+      bookmarks = [];
+      const saved = persistBookmarks();
+      renderBookmarks();
+      if (saved) showStatus('All bookmarks cleared.');
+    });
+
+    bookmarkList.addEventListener('click', async (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const copyButton = target.closest('button[data-copy-slug]');
+      if (!(copyButton instanceof HTMLButtonElement)) return;
+
+      try {
+        await navigator.clipboard.writeText(copyButton.dataset.copySlug ?? '');
+        showStatus(`Copied ${copyButton.dataset.copySlug}.`);
+      } catch {
+        showStatus('Could not copy the shortcut. You can select and copy it instead.');
+      }
+    });
+  }
 </script>
+
+<style is:global>
+  .bookmark-panel {
+    padding: clamp(1.15rem, 4vw, 2rem);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background:
+      radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 38%),
+      color-mix(in srgb, currentColor 3%, transparent);
+    box-shadow: 0 1rem 2.5rem color-mix(in srgb, currentColor 7%, transparent);
+  }
+  .bookmark-intro { margin-bottom: 1.5rem; }
+  .bookmark-eyebrow {
+    margin: 0 0 0.4rem;
+    color: var(--accent);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .bookmark-intro h2 {
+    max-width: 24rem;
+    margin: 0;
+    font-family: var(--font-head);
+    font-size: clamp(1.25rem, 4vw, 1.75rem);
+    line-height: 1.25;
+  }
+  .bookmark-description { margin: 0.55rem 0 0; color: var(--muted); }
+  #add-bookmark { margin-top: 1.4rem; }
+  .bookmark-field { display: flex; flex: 1 1 16rem; flex-direction: column; gap: 0.35rem; }
+  .bookmark-field label { font-size: 0.85rem; font-weight: 600; }
+  .bookmark-field input { min-width: 0; }
+  #add-bookmark button[type='submit'] { white-space: nowrap; }
+  .bookmark-hint { margin: 0 0 1.5rem; color: var(--muted); font-size: 0.8rem; }
+  .bookmark-status { min-height: 1.5em; margin: -0.75rem 0 0.8rem; color: var(--muted); font-size: 0.8rem; }
+  .bookmark-empty {
+    margin: 0;
+    padding: 1.5rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    color: var(--muted);
+    text-align: center;
+  }
+  .bookmark-list-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.5rem 0; }
+  .bookmark-list-title { margin: 0; font-family: var(--font-head); font-size: 1rem; }
+  .bookmark-clear,
+  .bookmark-copy {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+  }
+  .bookmark-clear { padding: 0.35rem 0.7rem; }
+  .bookmark-list { display: grid; gap: 0.6rem; }
+  .bookmark-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, currentColor 2%, transparent);
+  }
+  .bookmark-url { flex: 1 1 12rem; overflow-wrap: anywhere; }
+  .bookmark-separator { white-space: pre; color: var(--muted); }
+  .bookmark-slug {
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    font-family: var(--font-body);
+    font-size: 0.85rem;
+  }
+  .bookmark-copy { padding: 0.3rem 0.6rem; }
+  .bookmark-clear:hover,
+  .bookmark-copy:hover { border-color: currentColor; }
+  @media (max-width: 34rem) {
+    .bookmark-panel { padding: 1rem; }
+    #add-bookmark button[type='submit'] { width: 100%; }
+  }
+</style>
